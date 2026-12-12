@@ -26,8 +26,9 @@ TIMEZONE = os.getenv("TIMEZONE", "Europe/Moscow")
 
 # --- ИИ-проверка ---
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-5-mini")
-# Глубина рассуждения для моделей gpt-5 / o-серии: minimal | low | medium | high
+# gpt-5-mini OpenAI отключила 11.12.2026, рекомендованная замена — gpt-6.1-terra
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-6.1-terra")
+# Глубина рассуждения (gpt-6: none | low | medium | high; gpt-5 / o-серия: minimal | low | medium | high)
 OPENAI_REASONING = os.getenv("OPENAI_REASONING", "medium").lower()
 
 # off     — ИИ не используется

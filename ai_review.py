@@ -607,7 +607,7 @@ async def build_input(hw, assignment, versions, material, already_counted=None):
 async def call_model(content, text_format=AIVerdict, extra_instructions=""):
     """Запрос к OpenAI. Возвращает (ответ модели, input_tokens, output_tokens). Вынесено отдельно для тестов."""
     kwargs = {}
-    if OPENAI_MODEL.startswith(("gpt-5", "o")) and OPENAI_REASONING:
+    if OPENAI_MODEL.startswith(("gpt-5", "gpt-6", "o")) and OPENAI_REASONING:
         kwargs["reasoning"] = {"effort": OPENAI_REASONING}
     response = await _get_client().responses.parse(
         model=OPENAI_MODEL,
