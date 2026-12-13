@@ -216,7 +216,9 @@ async def collect(text, max_images):
                         result.unseen.append(f"{name} (не картинка)")
                         continue
                     shown_mime, shown = shrink_image(data)
-                    result.images.append((shown_mime, shown, name))
+                    # в папке с подпапками ученик ищет файл по пути «Домашка по SQL/скрин.png»
+                    rel = (item.get("path") or "").lstrip("/")
+                    result.images.append((shown_mime, shown, rel if "/" in rel else name))
                 elif kind == "table":
                     result.tables.append((name, data))
                 elif kind == "links":
