@@ -23,8 +23,8 @@ from common import read_limited
 
 MAX_DOWNLOAD = 15 * 1024 * 1024   # 15 МБ
 MAX_ROWS_PER_SHEET = 400
-MAX_CELL = 200
-MAX_TOTAL_CHARS = 60_000          # ≈ 18 тыс. токенов (5 листов задач) — по цене это ещё центы
+MAX_CELL = 1000                   # длинные шаги/ожидаемые результаты не режем
+MAX_TOTAL_CHARS = 200_000         # ≈ 60–70 тыс. токенов; у gpt-6.1-terra окно 1 млн, по цене ≈ 7 центов
 
 URL_RE = re.compile(r"https?://[^\s<>\"'«»)\]]+")
 SPREADSHEET_EXT = (".xlsx", ".xlsm", ".csv")
@@ -183,7 +183,10 @@ def _rows_to_text(title, rows):
     width = max(max((i + 1 for i, v in enumerate(r) if v), default=0) for _, r in numbered)
     lines = [f"Лист «{title}» (непустых строк: {len(numbered)}; номер — строка в таблице):"]
     for n, row in numbered[:MAX_ROWS_PER_SHEET]:
-        lines.append(f"{n}. " + " | ".join(row[:width]))
+        cells = row[:width]
+        while cells and not cells[-1]:      # хвост пустых ячеек только раздувает текст
+            cells = cells[:-1]
+        lines.append(f"{n}. " + " | ".join(cells))
     if len(numbered) > MAX_ROWS_PER_SHEET:
         lines.append(f"… ещё {len(numbered) - MAX_ROWS_PER_SHEET} строк не показано")
     return "\n".join(lines)
