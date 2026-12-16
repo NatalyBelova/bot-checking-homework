@@ -25,12 +25,26 @@ ENTRY_RE = re.compile(
 
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
 
+# Родные файлы Google (Документы, Таблицы, Презентации) не скачиваются как файл — только экспортом.
+NATIVE_RE = re.compile(r"https?://docs\.google\.com/(document|spreadsheets|presentation)/d/([\w-]{10,})", re.I)
+NATIVE_EXPORT = {
+    "document": ("https://docs.google.com/document/d/{id}/export?format=txt", "text"),
+    "spreadsheets": ("https://docs.google.com/spreadsheets/d/{id}/export?format=xlsx", "table"),
+    "presentation": ("https://docs.google.com/presentation/d/{id}/export/txt", "text"),
+}
+
 
 def find_links(text):
     """[(вид, id, исходная ссылка)] — вид 'folder' или 'file'."""
     links, seen = [], set()
     for url in re.findall(r"https?://\S+", text or ""):
         url = url.rstrip(".,;:!?)»")
+        native = NATIVE_RE.match(url)
+        if native and native.group(1).lower() in ("document", "presentation"):
+            if native.group(2) not in seen:
+                seen.add(native.group(2))
+                links.append((native.group(1).lower(), native.group(2), url))
+            continue
         for kind, rx in (("folder", FOLDER_RE), ("file", FILE_RE)):
             m = rx.match(url)
             if m and m.group(1) not in seen:
@@ -41,7 +55,8 @@ def find_links(text):
 
 
 async def _list_folder(session, folder_id, depth=0):
-    """[(id, имя)] файлов папки (вложенные папки — рекурсивно)."""
+    """[(id, имя, вид)] файлов папки (вложенные папки — рекурсивно).
+    Вид — None для обычного файла или document/spreadsheets/presentation для родных файлов Google."""
     async with session.get(FOLDER_VIEW, params={"id": folder_id}) as response:
         if response.status in (401, 403, 404):
             raise ValueError("папка закрыта или не найдена — нужен доступ «Все, у кого есть ссылка»")
@@ -57,15 +72,19 @@ async def _list_folder(session, folder_id, depth=0):
             if depth < MAX_DEPTH:
                 files += await _list_folder(session, entry_id, depth + 1)
         else:
-            files.append((entry_id, name))
+            native = NATIVE_RE.match(html.unescape(href))
+            files.append((entry_id, name, native.group(1).lower() if native else None))
         if len(files) >= MAX_FILES:
             break
     return files
 
 
-async def _download(session, file_id):
-    async with session.get(DOWNLOAD, params={"id": file_id, "export": "download"},
-                           allow_redirects=True) as response:
+async def _download(session, file_id, native=None):
+    if native:
+        url, params = NATIVE_EXPORT[native][0].format(id=file_id), None
+    else:
+        url, params = DOWNLOAD, {"id": file_id, "export": "download"}
+    async with session.get(url, params=params, allow_redirects=True) as response:
         if response.status in (401, 403, 404):
             raise ValueError("файл закрыт или не найден")
         if response.status >= 400:
@@ -95,13 +114,30 @@ async def collect(text, max_images):
         for kind, item_id, url in links:
             result.urls.append(url)
             try:
-                files = await _list_folder(session, item_id) if kind == "folder" else [(item_id, None)]
+                if kind == "folder":
+                    files = await _list_folder(session, item_id)
+                else:
+                    files = [(item_id, None, kind if kind in NATIVE_EXPORT else None)]
             except (ValueError, aiohttp.ClientError, TimeoutError) as e:
                 result.problems.append(f"{url} — {e}")
                 continue
             files.sort(key=lambda f: _natural_key(f[1] or ""))
-            for file_id, name in files:
+            for file_id, name, native in files:
                 lower = (name or "").lower()
+                if native:
+                    try:
+                        data, disposition = await _download(session, file_id, native)
+                    except (ValueError, aiohttp.ClientError, TimeoutError) as e:
+                        result.problems.append(f"{name or url} — не скачался ({e})")
+                        continue
+                    name = name or _name_from_disposition(disposition, f"документ {file_id[:6]}")
+                    if data.lstrip()[:1] == b"<":
+                        result.problems.append(f"{name} — закрыт доступ, нужен «Все, у кого есть ссылка»")
+                    elif NATIVE_EXPORT[native][1] == "table":
+                        result.tables.append((name + ".xlsx", data))
+                    else:
+                        result.texts.append((name, data))
+                    continue
                 if name and not lower.endswith(IMAGE_EXT + TABLE_EXT + TEXT_EXT + LINK_EXT + DOC_EXT):
                     result.unseen.append(name)
                     continue
