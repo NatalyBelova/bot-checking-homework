@@ -466,6 +466,14 @@ async def confirm_review(callback: types.CallbackQuery):
     if review:
         # проверяющий поправил текст ИИ, но разбор багов (засчитано/удалить) остаётся в силе
         await decisions.apply_jira_effects(review, hw, confirmed_by=reviewer_id)
+    else:
+        # решение вручную: разбор багов ИИ по этой попытке всё равно записываем в историю, иначе
+        # засчитанные баги потеряются и следующая попытка посчитает их заново (из Jira ничего не удаляем)
+        version_id = data.get("version_id") or await db.get_latest_version_id(homework_id)
+        jira_review = await db.jira_review_for_version(homework_id, version_id)
+        if jira_review:
+            await db.save_jira_bugs(homework_id, jira_review["id"], jira_review["details"]["bugs"])
+            await db.mark_ai_review_applied(jira_review["id"], reviewed_by)
 
 
 @dp.callback_query(F.data == "add_review")
@@ -507,7 +515,7 @@ async def _ai_review_or_alert(callback):
         await callback.answer(STALE_CARD, show_alert=True)
         await callback.message.edit_reply_markup(reply_markup=None)
         return None, None
-    if review["verdict"] not in ("accept", "revise"):
+    if review["verdict"] not in ("accept", "revise") and not (review.get("details") or {}).get("bugs"):
         await callback.answer("Предложение ИИ не найдено", show_alert=True)
         return None, None
     hw = await _pending_homework_or_alert(callback, review["homework_id"])
@@ -520,16 +528,25 @@ async def _ai_review_or_alert(callback):
     return review, hw
 
 
+def suggested_verdict(review):
+    """Вердикт ИИ; для спорного разбора багов — по счёту: хватает засчитанных → принять."""
+    if review["verdict"] in ("accept", "revise"):
+        return review["verdict"]
+    details = review.get("details") or {}
+    return "accept" if details.get("counted_total", 0) >= details.get("required", 5) else "revise"
+
+
 @dp.callback_query(F.data.startswith("aiok_"))
 async def ai_accept_suggestion(callback: types.CallbackQuery):
     review, hw = await _ai_review_or_alert(callback)
     if not review:
         return
     reviewed_by = f"ai+human:{callback.from_user.id}"
+    verdict = suggested_verdict(review)
     await callback.message.edit_reply_markup(reply_markup=None)
-    await decisions.apply_decision(hw, review["verdict"], review["comment"], [], reviewed_by=reviewed_by)
+    await decisions.apply_decision(hw, verdict, review["comment"], [], reviewed_by=reviewed_by)
     await db.mark_ai_review_applied(review["id"], reviewed_by)
-    result = "принято ✅" if review["verdict"] == "accept" else "отправлено на доработку 🔄"
+    result = "принято ✅" if verdict == "accept" else "отправлено на доработку 🔄"
     await callback.message.answer(f"ДЗ #{hw['id']} {result} — с комментарием ИИ")
     await callback.answer()
     await decisions.apply_jira_effects(review, hw, confirmed_by=callback.from_user.id)
@@ -542,11 +559,11 @@ async def ai_edit_suggestion(callback: types.CallbackQuery):
         return
     await callback.message.edit_reply_markup(reply_markup=None)
     await db.set_state(callback.from_user.id, REVIEW, {
-        "homework_id": hw["id"], "action": review["verdict"], "text": "", "files": [],
+        "homework_id": hw["id"], "action": suggested_verdict(review), "text": "", "files": [],
         "ai_review_id": review["id"], "reviewed_by": f"ai+human:{callback.from_user.id}",
         "version_id": review["version_id"],
     })
-    action = "принятия" if review["verdict"] == "accept" else "доработки"
+    action = "принятия" if suggested_verdict(review) == "accept" else "доработки"
     await callback.message.answer(
         f"Пришли свой вариант комментария для {action} ДЗ #{hw['id']}. "
         "Текст ИИ ниже — его удобно скопировать и поправить 👇")

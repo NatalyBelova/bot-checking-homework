@@ -197,7 +197,9 @@ async def process_submission(homework_id, card_text, files, version_id=None):
             lines += ["", f"📝 Для тебя: {result.note}"]
 
     extra = []
-    if result.verdict in ("accept", "revise"):
+    # блок 5: даже в спорном случае предлагаем согласиться с разбором багов — иначе засчитанные
+    # баги не запишутся в историю и следующая попытка начнёт счёт заново
+    if result.verdict in ("accept", "revise") or (result.details and result.details.get("bugs")):
         extra = [
             [InlineKeyboardButton(text="👍 Согласен — отправить ученику",
                                   callback_data=f"aiok_{result.review_id}")],

@@ -803,6 +803,17 @@ def get_ai_review(review_id):
 
 
 @_async
+def jira_review_for_version(homework_id, version_id):
+    """Последний разбор багов ИИ по этой попытке (блок 5), ещё не применённый, или None."""
+    with _cursor(dict_rows=True) as cursor:
+        cursor.execute(
+            """SELECT * FROM ai_reviews WHERE homework_id=%s AND version_id=%s AND details IS NOT NULL
+               AND applied_by IS NULL ORDER BY id DESC LIMIT 1""",
+            (homework_id, version_id))
+        return cursor.fetchone()
+
+
+@_async
 def mark_ai_review_applied(review_id, applied_by):
     with _cursor() as cursor:
         cursor.execute("UPDATE ai_reviews SET applied_by=%s WHERE id=%s", (applied_by, review_id))
